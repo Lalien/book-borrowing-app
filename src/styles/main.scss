@@ -1,0 +1,14 @@
+$font-stack: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+$text-color: #2c3e50;
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: $font-stack;
+  color: $text-color;
+}
