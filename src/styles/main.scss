@@ -1,5 +1,6 @@
-$font-stack: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-$text-color: #2c3e50;
+@use 'tokens' as *;
+
+$font-stack: 'Nunito', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 
 *,
 *::before,
@@ -10,5 +11,12 @@ $text-color: #2c3e50;
 body {
   margin: 0;
   font-family: $font-stack;
-  color: $text-color;
+  background: $bg;
+  color: $paper;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
 }
