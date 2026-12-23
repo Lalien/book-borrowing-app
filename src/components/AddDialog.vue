@@ -330,7 +330,9 @@ async function submit() {
       right: 0;
       left: 0;
       display: grid;
+      max-height: min(18rem, calc(100vh - 10rem));
       overflow: hidden;
+      overflow-y: auto;
       border: 2px solid $ink;
       border-top: 0;
       border-radius: 0 0 10px 10px;
