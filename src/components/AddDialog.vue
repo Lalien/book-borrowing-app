@@ -181,24 +181,6 @@ function closeBookPickerOnFocusOut(event: FocusEvent) {
   if (!bookPickerEl.value?.contains(nextTarget)) bookPickerOpen.value = false
 }
 
-if (props.target === 'students') {
-  classesLoading.value = true
-  fetchClasses()
-    .then((items) => { classes.value = items })
-    .catch((e) => { formError.value = e instanceof Error ? e.message : 'Could not load classes' })
-    .finally(() => { classesLoading.value = false })
-}
-
-function selectClass(id: number) {
-  values.class_ids = [...selectedClassIds.value, id].join(',')
-  classSearch.value = ''
-  errors.value.class_ids = ''
-}
-
-function removeClass(id: number) {
-  values.class_ids = selectedClassIds.value.filter((classId) => classId !== id).join(',')
-}
-
 async function submit() {
   if (saving.value) return
   if (props.target === 'students' && selectedClassIds.value.length === 0) {
