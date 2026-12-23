@@ -4,16 +4,26 @@ import AppIcon from '../components/AppIcon.vue'
 import StatTile from '../components/StatTile.vue'
 import AddMenu, { type AddTarget } from '../components/AddMenu.vue'
 import AddDialog from '../components/AddDialog.vue'
+import ClassDialog from '../components/ClassDialog.vue'
+import StudentDialog from '../components/StudentDialog.vue'
+import BookDialog from '../components/BookDialog.vue'
+import AssignBooksDialog from '../components/AssignBooksDialog.vue'
+import { returnBook } from '../api/create'
 import { logout } from '../api/auth'
 import { session } from '../auth'
 import { fetchDashboard, type ClassSummary, type DashboardData } from '../api/dashboard'
 import {
   fetchBooks,
+  fetchBook,
   fetchClasses,
+  fetchAllStudents,
   fetchStudents,
+  fetchStudent,
   type BookItem,
+  type BookDetail,
   type ClassItem,
   type Student,
+  type StudentDetail,
 } from '../api/lists'
 
 const data = ref<DashboardData | null>(null)
@@ -42,6 +52,7 @@ function onSaved(message: string) {
   toastTimer = window.setTimeout(() => (toast.value = null), 3000)
   load() // counts on the dashboard may have changed
   if (phase.value === 'open' && openPanel.value) loadPanel(openPanel.value) // so may an open list
+  if (selected.value) loadStudents(selected.value.id)
 }
 
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
@@ -49,25 +60,15 @@ const fmt = (n: number) => compact.format(n)
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 const time = (c: ClassSummary) =>
   new Date(c.startsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-const when = (iso: string | null) =>
-  iso
-    ? new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-    : 'Not scheduled'
 const errorText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
 
 const greeting = computed(() => {
   const d = data.value
   if (!d) return ''
   const weekday = new Date().toLocaleDateString([], { weekday: 'long' })
-  const overdue =
-    d.overdue.count === 0
-      ? 'No books are overdue'
-      : `${plural(d.overdue.count, 'book')} ${d.overdue.count === 1 ? 'is' : 'are'} overdue`
   const next = d.today.nextClass
-  const classes = next
-    ? `${next.name} starts at ${time(next)}.`
-    : 'No more classes today.'
-  return `Hi ${session.value?.user.name ?? 'there'}, it's ${weekday}. ${overdue}. ${classes}`
+  const nextClass = next ? ` ${next.name} starts at ${time(next)}.` : ''
+  return `Hi ${session.value?.user.name ?? 'there'}, it's ${weekday}.${nextClass}`
 })
 
 const highlights = computed(() => {
@@ -79,8 +80,6 @@ const highlights = computed(() => {
       label: "Today's borrowing",
       books: d.today.booksBorrowed,
       booksNote: `${d.today.booksReturned} returned so far`,
-      classes: d.today.classes,
-      classesNote: `${d.today.classesUpcoming} still to start`,
       footer: d.today.topBook
         ? `“${d.today.topBook}” is the most borrowed book today`
         : 'No books borrowed yet today',
@@ -92,10 +91,8 @@ const highlights = computed(() => {
         change === null
           ? 'No loans the week before'
           : `${change >= 0 ? 'Up' : 'Down'} ${Math.abs(change)}% on the week before`,
-      classes: d.week.classes,
-      classesNote: d.week.attendancePct === null ? 'No attendance yet' : `${d.week.attendancePct}% attendance`,
-      footer: d.week.topGenre
-        ? `${d.week.topGenre} had the most loans this week`
+      footer: d.week.booksBorrowed > 0
+        ? `${d.week.booksBorrowed} books borrowed this week`
         : 'No loans this week',
     },
   ]
@@ -103,7 +100,7 @@ const highlights = computed(() => {
 
 // ---- Classes / Books drill-down ------------------------------------------
 // closed: normal dashboard · fading: other tiles transparent · open: only the chosen tile + its list
-type Panel = 'classes' | 'books'
+type Panel = 'classes' | 'books' | 'students'
 type Phase = 'closed' | 'fading' | 'open'
 const openPanel = ref<Panel | null>(null)
 const phase = ref<Phase>('closed')
@@ -111,10 +108,14 @@ const showList = ref(false)
 const busy = ref(false)
 const classesTile = ref<ComponentPublicInstance | null>(null)
 const booksTile = ref<ComponentPublicInstance | null>(null)
+const studentsTile = ref<ComponentPublicInstance | null>(null)
 
 // Live list data, fetched each time a tile opens.
 const classes = ref<ClassItem[]>([])
 const books = ref<BookItem[]>([])
+const allStudents = ref<Student[]>([])
+const studentSearch = ref('')
+const bookSearch = ref('')
 const listLoading = ref(false)
 const listError = ref<string | null>(null)
 let listToken = 0 // bumped on every load/close so a slow, stale response is ignored
@@ -126,7 +127,7 @@ const LIST_LEAVE_MS = reduceMotion ? 0 : 200
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const tileEl = (p: Panel) =>
-  ((p === 'classes' ? classesTile : booksTile).value?.$el as HTMLElement | undefined)
+  ((p === 'classes' ? classesTile : p === 'books' ? booksTile : studentsTile).value?.$el as HTMLElement | undefined)
 
 /** Hidden while another tile is open. */
 const isHidden = (p?: Panel) => phase.value === 'open' && openPanel.value !== p
@@ -142,9 +143,12 @@ async function loadPanel(p: Panel): Promise<boolean> {
     if (p === 'classes') {
       const rows = await fetchClasses()
       if (token === listToken) classes.value = rows
-    } else {
+    } else if (p === 'books') {
       const rows = await fetchBooks()
       if (token === listToken) books.value = rows
+    } else {
+      const rows = await fetchAllStudents()
+      if (token === listToken) allStudents.value = rows
     }
     return token === listToken
   } catch (e) {
@@ -201,6 +205,8 @@ async function togglePanel(p: Panel) {
       phase.value = 'closed' // other tiles fade back in
       await wait(FADE_MS)
       openPanel.value = null
+      if (p === 'students') studentSearch.value = ''
+      if (p === 'books') bookSearch.value = ''
     } finally {
       busy.value = false
     }
@@ -219,6 +225,7 @@ function tileHint(p: Panel) {
 type ClassPhase = 'list' | 'fading' | 'selected'
 const classPhase = ref<ClassPhase>('list')
 const selected = ref<ClassItem | null>(null)
+const classDialog = ref<'edit' | 'delete' | null>(null)
 const showStudents = ref(false)
 const students = ref<Student[]>([])
 const studentsError = ref<string | null>(null)
@@ -239,7 +246,7 @@ async function loadStudents(classId: number): Promise<void> {
 }
 
 async function toggleClass(c: ClassItem) {
-  if (busy.value) return
+  if (busy.value || studentPhase.value !== 'list') return
   busy.value = true
   try {
     if (classPhase.value === 'list') {
@@ -264,6 +271,215 @@ async function toggleClass(c: ClassItem) {
     busy.value = false
   }
 }
+
+async function goHome() {
+  if (busy.value || !openPanel.value) return
+  if (selectedStudent.value) await toggleStudent(selectedStudent.value)
+  if (selected.value) await toggleClass(selected.value)
+  if (selectedBook.value) await toggleBook(selectedBook.value)
+  await togglePanel(openPanel.value)
+}
+
+function onClassUpdated(values: { name: string; description: string | null }) {
+  if (!selected.value) return
+  Object.assign(selected.value, values)
+  classDialog.value = null
+}
+
+async function onClassDeleted() {
+  classDialog.value = null
+  if (!selected.value) return
+  const deletedId = selected.value.id
+  await toggleClass(selected.value)
+  classes.value = classes.value.filter((c) => c.id !== deletedId)
+  load()
+}
+
+// ---- Selecting a student ------------------------------------------------
+type StudentPhase = 'list' | 'fading' | 'selected'
+const studentPhase = ref<StudentPhase>('list')
+const selectedStudent = ref<Student | null>(null)
+const studentDetail = ref<StudentDetail | null>(null)
+const studentError = ref<string | null>(null)
+const studentDialog = ref<'edit' | 'delete' | null>(null)
+const assignBooksDialog = ref(false)
+const showStudentDetail = ref(false)
+const studentRowEls = new Map<number, HTMLElement>()
+let studentToken = 0
+
+const visibleStudents = computed(() => {
+  if (openPanel.value !== 'students') return showStudents.value ? students.value : []
+  if (!showList.value) return []
+  const query = studentSearch.value.trim().toLocaleLowerCase()
+  return allStudents.value.filter((student) =>
+    student.id === selectedStudent.value?.id || student.name.toLocaleLowerCase().includes(query),
+  )
+})
+
+const visibleBooks = computed(() => {
+  if (openPanel.value !== 'books' || !showList.value) return []
+  const query = bookSearch.value.trim().toLocaleLowerCase()
+  return books.value.filter((book) =>
+    book.id === selectedBook.value?.id || book.title.toLocaleLowerCase().includes(query),
+  )
+})
+
+async function toggleStudent(student: Student) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    if (studentPhase.value === 'list') {
+      selectedStudent.value = student
+      studentDetail.value = null
+      studentError.value = null
+      const token = ++studentToken
+      const loaded = fetchStudent(student.id).then(
+        (detail) => { if (token === studentToken) studentDetail.value = detail },
+        (e: unknown) => { if (token === studentToken) studentError.value = errorText(e, 'Could not load student') },
+      )
+      studentPhase.value = 'fading'
+      await wait(FADE_MS)
+      await slideInto(studentRowEls.get(student.id), () => (studentPhase.value = 'selected'))
+      await loaded
+      showStudentDetail.value = true
+    } else if (selectedStudent.value?.id === student.id) {
+      studentToken++
+      showStudentDetail.value = false
+      await wait(LIST_LEAVE_MS)
+      await slideInto(studentRowEls.get(student.id), () => (studentPhase.value = 'fading'))
+      studentPhase.value = 'list'
+      await wait(FADE_MS)
+      selectedStudent.value = null
+      studentDetail.value = null
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+function onStudentUpdated(detail: StudentDetail) {
+  studentDetail.value = detail
+  if (selectedStudent.value) selectedStudent.value.name = detail.name
+  const row = students.value.find((student) => student.id === detail.id)
+  if (row) row.name = detail.name
+  const allRow = allStudents.value.find((student) => student.id === detail.id)
+  if (allRow) allRow.name = detail.name
+  studentDialog.value = null
+}
+
+function onStudentBooksAssigned(detail: StudentDetail) {
+  studentDetail.value = detail
+  assignBooksDialog.value = false
+  if (selectedStudent.value) selectedStudent.value.onLoan = detail.loans.filter((loan) => !loan.returnedAt).length
+  toast.value = 'Books assigned'
+  window.clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => (toast.value = null), 3000)
+  load()
+}
+
+async function onStudentDeleted() {
+  studentDialog.value = null
+  if (!selectedStudent.value) return
+  const deletedId = selectedStudent.value.id
+  await toggleStudent(selectedStudent.value)
+  students.value = students.value.filter((student) => student.id !== deletedId)
+  allStudents.value = allStudents.value.filter((student) => student.id !== deletedId)
+  if (selected.value) selected.value.students--
+  load()
+}
+
+// ---- Selecting a book ---------------------------------------------------
+type BookPhase = 'list' | 'fading' | 'selected'
+const bookPhase = ref<BookPhase>('list')
+const selectedBook = ref<BookItem | null>(null)
+const bookDetail = ref<BookDetail | null>(null)
+const bookError = ref<string | null>(null)
+const showBookDetail = ref(false)
+const bookDialog = ref<'edit' | 'delete' | null>(null)
+const returningLoanId = ref<number | null>(null)
+const bookReturnError = ref<string | null>(null)
+const bookRowEls = new Map<number, HTMLElement>()
+let bookToken = 0
+
+function onBookUpdated(values: { title: string; author: string | null }) {
+  if (!selectedBook.value) return
+  Object.assign(selectedBook.value, values)
+  if (bookDetail.value) Object.assign(bookDetail.value, values)
+  books.value.sort((a, b) => a.title.localeCompare(b.title))
+  bookDialog.value = null
+}
+
+async function onBookDeleted() {
+  bookDialog.value = null
+  if (!selectedBook.value) return
+  const deletedId = selectedBook.value.id
+  await toggleBook(selectedBook.value)
+  books.value = books.value.filter((book) => book.id !== deletedId)
+  toast.value = 'Book deleted'
+  window.clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => (toast.value = null), 3000)
+  load()
+}
+
+async function returnBookLoan(loanId: number) {
+  if (!selectedBook.value || returningLoanId.value !== null) return
+  returningLoanId.value = loanId
+  bookReturnError.value = null
+  try {
+    const detail = await returnBook(selectedBook.value.id, loanId)
+    bookDetail.value = detail
+    Object.assign(selectedBook.value, {
+      onLoan: detail.onLoan,
+      loanedTo: detail.loanedTo,
+    })
+    const row = books.value.find((book) => book.id === detail.id)
+    if (row) Object.assign(row, { onLoan: detail.onLoan, loanedTo: detail.loanedTo })
+    toast.value = 'Book returned'
+    window.clearTimeout(toastTimer)
+    toastTimer = window.setTimeout(() => (toast.value = null), 3000)
+    load()
+  } catch (e) {
+    bookReturnError.value = errorText(e, 'Could not return book')
+  } finally {
+    returningLoanId.value = null
+  }
+}
+
+async function toggleBook(book: BookItem) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    if (bookPhase.value === 'list') {
+      selectedBook.value = book
+      bookDetail.value = null
+      bookError.value = null
+      bookReturnError.value = null
+      const token = ++bookToken
+      const loaded = fetchBook(book.id).then(
+        (detail) => { if (token === bookToken) bookDetail.value = detail },
+        (e: unknown) => { if (token === bookToken) bookError.value = errorText(e, 'Could not load book') },
+      )
+      bookPhase.value = 'fading'
+      await wait(FADE_MS)
+      await slideInto(bookRowEls.get(book.id), () => (bookPhase.value = 'selected'))
+      await loaded
+      showBookDetail.value = true
+    } else if (selectedBook.value?.id === book.id) {
+      bookToken++
+      showBookDetail.value = false
+      await wait(LIST_LEAVE_MS)
+      await slideInto(bookRowEls.get(book.id), () => (bookPhase.value = 'fading'))
+      bookPhase.value = 'list'
+      await wait(FADE_MS)
+      selectedBook.value = null
+      bookDetail.value = null
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+const date = (value: string) => new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString()
 </script>
 
 <template>
@@ -282,6 +498,20 @@ async function toggleClass(c: ClassItem) {
     <template v-else>
       <p class="greeting">{{ greeting }}</p>
 
+      <Transition name="home-bar">
+        <button
+          v-if="phase !== 'closed'"
+          class="home-bar"
+          type="button"
+          :disabled="busy"
+          @click="goHome"
+        >
+          <AppIcon name="arrow-left" :size="18" />
+          <AppIcon name="home" :size="18" />
+          <span>Go to Home</span>
+        </button>
+      </Transition>
+
       <main class="grid">
         <StatTile
           v-if="!isHidden()"
@@ -297,13 +527,6 @@ async function toggleClass(c: ClassItem) {
                 <span>{{ fmt(highlights[slide].books) }}</span>
               </div>
               <p>Books borrowed<br />{{ highlights[slide].booksNote }}</p>
-            </div>
-            <div class="hero__stat">
-              <div class="hero__value">
-                <AppIcon name="class" :size="34" />
-                <span>{{ fmt(highlights[slide].classes) }}</span>
-              </div>
-              <p>Classes held<br />{{ highlights[slide].classesNote }}</p>
             </div>
           </div>
           <p class="hero__footer">{{ highlights[slide].footer }}</p>
@@ -325,11 +548,15 @@ async function toggleClass(c: ClassItem) {
           v-if="!isHidden('books')"
           ref="booksTile"
           class="clickable fadeable"
-          :class="{ grid__full: phase === 'open' && openPanel === 'books', 'is-faded': isFaded('books') }"
+          :class="{
+            grid__full: phase === 'open' && openPanel === 'books',
+            'is-faded': isFaded('books') || bookPhase !== 'list',
+            'is-gone': bookPhase === 'selected',
+          }"
           color="green"
           label="Books"
           icon="book"
-          :value="fmt(data.books.copies)"
+          :value="fmt(data.books.titles)"
           :corner-icon="phase === 'open' && openPanel === 'books' ? 'close' : 'chevron'"
           role="button"
           tabindex="0"
@@ -338,7 +565,7 @@ async function toggleClass(c: ClassItem) {
           @keydown.enter.prevent="togglePanel('books')"
           @keydown.space.prevent="togglePanel('books')"
         >
-          <p>{{ fmt(data.books.onLoan) }} on loan<br />{{ fmt(data.books.onShelves) }} on the shelves</p>
+          <p>{{ fmt(data.books.onLoan) }} on loan</p>
           <p>{{ tileHint('books') }}</p>
         </StatTile>
 
@@ -366,22 +593,33 @@ async function toggleClass(c: ClassItem) {
         </StatTile>
 
         <StatTile
-          v-if="!isHidden()"
-          class="grid__full fadeable"
-          :class="{ 'is-faded': isFaded() }"
-          color="pink"
-          label="Overdue alert"
-          icon="overdue"
-          :value="fmt(data.overdue.count)"
+          v-if="!isHidden('students')"
+          ref="studentsTile"
+          class="clickable fadeable"
+          :class="{
+            grid__full: phase === 'open' && openPanel === 'students',
+            'is-faded': isFaded('students') || studentPhase !== 'list',
+            'is-gone': studentPhase === 'selected',
+          }"
+          color="blue"
+          label="Students"
+          icon="members"
+          :corner-icon="phase === 'open' && openPanel === 'students' ? 'close' : 'chevron'"
+          role="button"
+          tabindex="0"
+          :aria-expanded="phase === 'open' && openPanel === 'students'"
+          @click="togglePanel('students')"
+          @keydown.enter.prevent="togglePanel('students')"
+          @keydown.space.prevent="togglePanel('students')"
         >
-          <p v-if="data.overdue.count === 0">All books are on time</p>
-          <p v-else>
-            <template v-for="g in data.overdue.byGenre" :key="g.genre">
-              {{ plural(g.count, `${g.genre} book`) }}<br />
-            </template>
-          </p>
+          <p>{{ tileHint('students') }}</p>
         </StatTile>
       </main>
+
+      <div v-if="classPhase === 'selected' && studentPhase === 'list'" class="class-actions">
+        <button type="button" :disabled="busy" @click="classDialog = 'edit'">Edit class</button>
+        <button type="button" :disabled="busy" @click="classDialog = 'delete'">Delete class</button>
+      </div>
 
       <TransitionGroup tag="ul" name="row" class="class-list" aria-label="Classes">
         <li v-if="showList && openPanel === 'classes' && classes.length === 0" key="empty" class="student-row">
@@ -394,7 +632,8 @@ async function toggleClass(c: ClassItem) {
           class="class-row clickable fadeable"
           :class="{
             'is-faded': classPhase !== 'list' && isOther(c),
-            'is-gone': classPhase === 'selected' && isOther(c),
+            'is-gone': (classPhase === 'selected' && isOther(c)) || studentPhase === 'selected',
+            'student-faded': studentPhase !== 'list',
           }"
           :style="{ '--i': i }"
           role="button"
@@ -407,10 +646,8 @@ async function toggleClass(c: ClassItem) {
           <AppIcon name="class" :size="28" />
           <div class="class-row__main">
             <strong>{{ c.name }}</strong>
-            <span>{{ c.teacher ?? 'No teacher yet' }}</span>
           </div>
           <div class="class-row__meta">
-            <span>{{ when(c.startsAt) }}</span>
             <span>{{ plural(c.students, 'student') }}</span>
           </div>
           <AppIcon
@@ -420,47 +657,169 @@ async function toggleClass(c: ClassItem) {
         </li>
       </TransitionGroup>
 
+      <label v-if="showList && openPanel === 'students' && studentPhase === 'list'" class="list-search">
+        <span>Search students by name</span>
+        <input v-model="studentSearch" type="search" placeholder="Search students by name" />
+      </label>
+
       <TransitionGroup
         tag="ul"
         name="row"
         class="class-list"
-        :aria-label="selected ? `Students in ${selected.name}` : undefined"
+        :aria-label="openPanel === 'students' ? 'Students' : selected ? `Students in ${selected.name}` : undefined"
       >
         <li v-if="showStudents && (studentsError || students.length === 0)" key="note" class="student-row">
           {{ studentsError ?? 'No students enrolled yet' }}
         </li>
+        <li v-else-if="showList && openPanel === 'students' && visibleStudents.length === 0" key="all-note" class="student-row">
+          {{ studentSearch.trim() ? 'No students match your search' : 'No students yet' }}
+        </li>
         <li
-          v-for="(s, i) in showStudents ? students : []"
+          v-for="(s, i) in visibleStudents"
           :key="s.id"
-          class="student-row"
+          :ref="(el) => (el ? studentRowEls.set(s.id, el as HTMLElement) : studentRowEls.delete(s.id))"
+          class="student-row clickable fadeable"
+          :class="{
+            'is-faded': studentPhase !== 'list' && selectedStudent?.id !== s.id,
+            'is-gone': studentPhase === 'selected' && selectedStudent?.id !== s.id,
+          }"
           :style="{ '--i': Math.min(i, 10) }"
+          role="button"
+          tabindex="0"
+          :aria-expanded="studentPhase === 'selected' && selectedStudent?.id === s.id"
+          @click="toggleStudent(s)"
+          @keydown.enter.prevent="toggleStudent(s)"
+          @keydown.space.prevent="toggleStudent(s)"
         >
           <AppIcon name="members" :size="22" />
-          <span>{{ s.name }}</span>
+          <span class="student-row__name">{{ s.name }}</span>
+          <span
+            v-if="s.onLoan > 0"
+            class="student-row__loans"
+            role="img"
+            :aria-label="`${plural(s.onLoan, 'book')} on loan`"
+            :title="`${plural(s.onLoan, 'book')} on loan`"
+          >
+            <span aria-hidden="true">{{ s.onLoan }}</span>
+            <AppIcon name="book" :size="20" />
+          </span>
+          <AppIcon :name="studentPhase === 'selected' && selectedStudent?.id === s.id ? 'close' : 'chevron'" :size="18" />
         </li>
       </TransitionGroup>
 
+      <Transition name="row">
+        <section v-if="showStudentDetail" class="student-detail" aria-label="Student details">
+          <p v-if="studentError" class="student-row" role="alert">{{ studentError }}</p>
+          <template v-else-if="studentDetail">
+            <div class="class-actions">
+              <button type="button" :disabled="busy" @click="studentDialog = 'edit'">Edit student</button>
+              <button type="button" :disabled="busy" @click="assignBooksDialog = true">Assign books</button>
+              <button type="button" :disabled="busy" @click="studentDialog = 'delete'">Delete student</button>
+            </div>
+            <div class="student-info">
+              <h2>Student information</h2>
+              <p><strong>Notes:</strong> {{ studentDetail.notes || 'None' }}</p>
+              <p><strong>Classes:</strong> {{ studentDetail.classes.map((c) => c.name).join(', ') || 'None' }}</p>
+            </div>
+            <h2 class="history-heading">Borrowing history</h2>
+            <ul class="class-list" aria-label="Borrowing history">
+              <li v-if="studentDetail.loans.length === 0" class="student-row">No borrowing history yet</li>
+              <li v-for="loan in studentDetail.loans" :key="loan.id" class="class-row class-row--book">
+                <AppIcon name="book" :size="28" />
+                <div class="class-row__main">
+                  <strong>{{ loan.title }}</strong>
+                  <span>{{ loan.author || 'Author not specified' }}</span>
+                  <span>Borrowed {{ date(loan.borrowedAt) }} · Due {{ date(loan.dueOn) }}</span>
+                  <span>{{ loan.returnedAt ? `Returned ${date(loan.returnedAt)}` : 'On loan' }}</span>
+                </div>
+              </li>
+            </ul>
+          </template>
+        </section>
+      </Transition>
+
+      <label v-if="showList && openPanel === 'books' && bookPhase === 'list'" class="list-search">
+        <span>Search books by name</span>
+        <input v-model="bookSearch" type="search" placeholder="Search books by name" />
+      </label>
+
       <TransitionGroup tag="ul" name="row" class="class-list" aria-label="Books">
-        <li v-if="showList && openPanel === 'books' && books.length === 0" key="empty" class="student-row">
-          No books yet
+        <li v-if="showList && openPanel === 'books' && visibleBooks.length === 0" key="empty" class="student-row">
+          {{ bookSearch.trim() ? 'No books match your search' : 'No books yet' }}
         </li>
         <li
-          v-for="(b, i) in showList && openPanel === 'books' ? books : []"
+          v-for="(b, i) in visibleBooks"
           :key="b.id"
-          class="class-row class-row--book"
+          :ref="(el) => (el ? bookRowEls.set(b.id, el as HTMLElement) : bookRowEls.delete(b.id))"
+          class="class-row class-row--book clickable fadeable"
+          :class="{
+            'is-faded': bookPhase !== 'list' && selectedBook?.id !== b.id,
+            'is-gone': bookPhase === 'selected' && selectedBook?.id !== b.id,
+          }"
           :style="{ '--i': Math.min(i, 10) }"
+          role="button"
+          tabindex="0"
+          :aria-expanded="bookPhase === 'selected' && selectedBook?.id === b.id"
+          @click="toggleBook(b)"
+          @keydown.enter.prevent="toggleBook(b)"
+          @keydown.space.prevent="toggleBook(b)"
         >
           <AppIcon name="book" :size="28" />
           <div class="class-row__main">
             <strong>{{ b.title }}</strong>
-            <span>{{ b.author }} · {{ b.genre }}</span>
+            <span>{{ b.author || 'Author not specified' }}</span>
           </div>
           <div class="class-row__meta">
-            <span>{{ b.copies - b.onLoan }} of {{ b.copies }} in</span>
-            <span>{{ b.onLoan }} on loan</span>
+            <span>{{ b.onLoan ? `Loaned to ${b.loanedTo || 'unknown borrower'}` : 'Available' }}</span>
           </div>
+          <AppIcon :name="bookPhase === 'selected' && selectedBook?.id === b.id ? 'close' : 'chevron'" :size="18" />
         </li>
       </TransitionGroup>
+
+      <Transition name="row">
+        <section v-if="showBookDetail" class="student-detail" aria-label="Book details">
+          <p v-if="bookError" class="student-row" role="alert">{{ bookError }}</p>
+          <template v-else-if="bookDetail">
+            <div class="class-actions">
+              <button type="button" :disabled="busy" @click="bookDialog = 'edit'">Edit book</button>
+              <button
+                type="button"
+                :disabled="busy || bookDetail.loans.length > 0"
+                :title="bookDetail.loans.length > 0 ? 'Books with loan history cannot be deleted' : undefined"
+                @click="bookDialog = 'delete'"
+              >Delete book</button>
+            </div>
+            <div class="student-info">
+              <h2>Book information</h2>
+              <p><strong>Status:</strong> {{ bookDetail.onLoan ? `Loaned to ${bookDetail.loanedTo || 'unknown borrower'}` : 'Available' }}</p>
+            </div>
+            <h2 class="history-heading">Loan history</h2>
+            <p v-if="bookReturnError" class="student-row" role="alert">{{ bookReturnError }}</p>
+            <ul class="class-list" aria-label="Loan history">
+              <li v-if="bookDetail.loans.length === 0" class="student-row">No loan history yet</li>
+              <li v-for="loan in bookDetail.loans" :key="loan.id" class="class-row class-row--book">
+                <AppIcon name="members" :size="28" />
+                <div class="class-row__main">
+                  <strong>{{ loan.student ?? 'Deleted student' }}</strong>
+                  <span>Borrowed {{ date(loan.borrowedAt) }} · Due {{ date(loan.dueOn) }}</span>
+                  <span>{{ loan.returnedAt ? `Returned ${date(loan.returnedAt)}` : 'On loan' }}</span>
+                </div>
+                <button
+                  v-if="!loan.returnedAt"
+                  type="button"
+                  class="loan-return"
+                  :disabled="returningLoanId !== null"
+                  :aria-label="`Mark ${loan.student ?? 'this loan'} as returned`"
+                  @click="returnBookLoan(loan.id)"
+                >
+                  <span aria-hidden="true">✓</span>
+                  {{ returningLoanId === loan.id ? 'Returning…' : 'Return' }}
+                </button>
+              </li>
+            </ul>
+          </template>
+        </section>
+      </Transition>
     </template>
 
     <AddMenu @select="addTarget = $event" />
@@ -470,6 +829,40 @@ async function toggleClass(c: ClassItem) {
       :target="addTarget"
       @close="addTarget = null"
       @saved="onSaved"
+    />
+    <ClassDialog
+      v-if="classDialog && selected"
+      :key="`${selected.id}-${classDialog}`"
+      :school-class="selected"
+      :mode="classDialog"
+      @close="classDialog = null"
+      @updated="onClassUpdated"
+      @deleted="onClassDeleted"
+    />
+    <StudentDialog
+      v-if="studentDialog && studentDetail"
+      :key="`${studentDetail.id}-${studentDialog}`"
+      :student="studentDetail"
+      :mode="studentDialog"
+      @close="studentDialog = null"
+      @updated="onStudentUpdated"
+      @deleted="onStudentDeleted"
+    />
+    <BookDialog
+      v-if="bookDialog && selectedBook && bookDetail"
+      :key="`${selectedBook.id}-${bookDialog}`"
+      :book="selectedBook"
+      :mode="bookDialog"
+      :has-loan-history="bookDetail.loans.length > 0"
+      @close="bookDialog = null"
+      @updated="onBookUpdated"
+      @deleted="onBookDeleted"
+    />
+    <AssignBooksDialog
+      v-if="assignBooksDialog && studentDetail"
+      :student="studentDetail"
+      @close="assignBooksDialog = false"
+      @assigned="onStudentBooksAssigned"
     />
     <Transition name="toast">
       <p v-if="toast" class="toast" role="status">{{ toast }}</p>
@@ -550,6 +943,37 @@ async function toggleClass(c: ClassItem) {
   }
 }
 
+.home-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 1rem;
+  border: 2px solid $ink;
+  border-radius: $radius;
+  background: #fff;
+  color: $ink;
+  font-size: 0.9rem;
+  font-weight: 700;
+
+  &:focus-visible {
+    outline: 3px solid $paper;
+    outline-offset: 3px;
+  }
+}
+
+.home-bar-enter-active,
+.home-bar-leave-active {
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.home-bar-enter-from,
+.home-bar-leave-to {
+  opacity: 0;
+  transform: translateY(-12px);
+}
+
 .grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -582,6 +1006,11 @@ async function toggleClass(c: ClassItem) {
   &.is-gone {
     display: none;
   }
+
+  &.student-faded {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
 .student-row {
@@ -596,7 +1025,42 @@ async function toggleClass(c: ClassItem) {
   color: #000;
   font-size: 0.9rem;
   font-weight: 600;
+
+  &__name { flex: 1; }
+  &__loans { display: flex; align-items: center; gap: 0.25rem; color: #285d38; }
 }
+
+.list-search {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 0.75rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+
+  input {
+    width: 100%;
+    padding: 0.75rem 1rem;
+    border: 2px solid $ink;
+    border-radius: $radius;
+    background: #fff;
+    color: $ink;
+    font: inherit;
+  }
+}
+
+.student-info {
+  margin-top: 0.75rem;
+  padding: 1rem;
+  border: 2px solid $ink;
+  border-radius: $radius;
+  background: #fff;
+  color: $ink;
+
+  h2 { margin: 0 0 0.5rem; font-size: 1rem; }
+  p { margin: 0.25rem 0; font-size: 0.85rem; }
+}
+
+.history-heading { margin: 1rem 0 0; font-size: 1rem; }
 
 .clickable {
   cursor: pointer;
@@ -613,6 +1077,32 @@ async function toggleClass(c: ClassItem) {
   margin: 0.75rem 0 0;
   padding: 0;
   list-style: none;
+}
+
+.class-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+
+  button {
+    padding: 0.45rem 0.85rem;
+    border: 2px solid $ink;
+    border-radius: 999px;
+    background: #fff;
+    color: $ink;
+    font-weight: 700;
+
+    &:focus-visible {
+      outline: 3px solid $paper;
+      outline-offset: 3px;
+    }
+
+    &:disabled {
+      opacity: 0.6;
+      cursor: progress;
+    }
+  }
 }
 
 .class-row {
@@ -653,6 +1143,36 @@ async function toggleClass(c: ClassItem) {
   }
 }
 
+.loan-return {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.4rem 0.7rem;
+  border: 2px solid #1b5e20;
+  border-radius: 999px;
+  background: #2e7d32;
+  color: #fff;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+
+  span {
+    font-size: 1.1rem;
+    line-height: 1;
+  }
+
+  &:focus-visible {
+    outline: 3px solid $ink;
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: progress;
+  }
+}
+
 // Rows slide down one after another; they leave together.
 .row-enter-active {
   transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -672,6 +1192,8 @@ async function toggleClass(c: ClassItem) {
 @media (prefers-reduced-motion: reduce) {
   .row-enter-active,
   .row-leave-active,
+  .home-bar-enter-active,
+  .home-bar-leave-active,
   .fadeable {
     transition: none;
   }
@@ -680,7 +1202,7 @@ async function toggleClass(c: ClassItem) {
 .hero {
   &__stats {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr;
     gap: 0.75rem;
   }
 

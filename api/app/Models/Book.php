@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Book extends Model
 {
-    protected $fillable = ['title', 'author', 'genre', 'total_copies'];
+    protected $fillable = ['title', 'author'];
 
     public function loans(): HasMany
     {

@@ -4,12 +4,13 @@ export type IconName =
   | 'book'
   | 'books'
   | 'class'
-  | 'overdue'
   | 'members'
   | 'send'
   | 'plus'
   | 'sparkle'
   | 'chevron'
+  | 'arrow-left'
+  | 'home'
   | 'close'
   | 'add'
 
@@ -54,13 +55,6 @@ defineProps<{ name: IconName; size?: number; strokeWidth?: number }>()
       <path d="M22 9v6" />
     </template>
 
-    <!-- Clock with alert -->
-    <template v-else-if="name === 'overdue'">
-      <circle cx="11" cy="12" r="8" />
-      <path d="M11 8v4l2.5 2" />
-      <path d="M21 4v4M21 11v.01" />
-    </template>
-
     <template v-else-if="name === 'members'">
       <circle cx="12" cy="8" r="4" />
       <path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" />
@@ -78,6 +72,15 @@ defineProps<{ name: IconName; size?: number; strokeWidth?: number }>()
 
     <template v-else-if="name === 'chevron'">
       <path d="m6 9 6 6 6-6" />
+    </template>
+
+    <template v-else-if="name === 'arrow-left'">
+      <path d="M19 12H5m7-7-7 7 7 7" />
+    </template>
+
+    <template v-else-if="name === 'home'">
+      <path d="m3 10 9-7 9 7" />
+      <path d="M5 9v11h14V9M9 20v-6h6v6" />
     </template>
 
     <template v-else-if="name === 'add'">

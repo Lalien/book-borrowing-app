@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Member extends Model
 {
-    protected $fillable = ['name', 'email', 'phone', 'joined_on'];
+    protected $fillable = ['name', 'email', 'phone', 'notes', 'joined_on'];
 
     protected function casts(): array
     {

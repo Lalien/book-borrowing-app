@@ -35,9 +35,4 @@ class Loan extends Model
         $query->whereNull('returned_at');
     }
 
-    /** Still out and past the due date. */
-    public function scopeOverdue(Builder $query): void
-    {
-        $query->whereNull('returned_at')->whereDate('due_on', '<', today());
-    }
 }

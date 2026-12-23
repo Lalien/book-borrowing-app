@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import AppModal from './AppModal.vue'
 import type { AddTarget } from './AddMenu.vue'
 import { createBook, createClass, createStudent, ValidationError } from '../api/create'
-import { fetchClasses, type ClassItem } from '../api/lists'
+import { fetchBooks, fetchClasses, type BookItem, type ClassItem } from '../api/lists'
 
 const props = defineProps<{ target: AddTarget }>()
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
@@ -11,7 +11,7 @@ const emit = defineEmits<{ close: []; saved: [message: string] }>()
 interface Field {
   key: string
   label: string
-  type: 'text' | 'number' | 'datetime-local' | 'textarea' | 'classes'
+  type: 'text' | 'number' | 'datetime-local' | 'textarea' | 'classes' | 'books'
   required?: boolean
   min?: number
   max?: number
@@ -31,25 +31,19 @@ interface FormConfig {
 
 const orNull = (s: string) => s.trim() || null
 
-const GENRES = ['Biography', 'Children', 'Fiction', 'History', 'Poetry', 'Science', 'Self-help']
-
 const forms: Record<AddTarget, FormConfig> = {
   books: {
     title: 'Add a book',
     submit: 'Add book',
     fields: [
       { key: 'title', label: 'Title', type: 'text', required: true },
-      { key: 'author', label: 'Author', type: 'text', required: true },
-      { key: 'genre', label: 'Genre', type: 'text', required: true, options: GENRES, half: true },
-      { key: 'total_copies', label: 'Copies', type: 'number', required: true, min: 1, max: 999, half: true },
+      { key: 'author', label: 'Author', type: 'text', placeholder: 'Optional' },
     ],
-    defaults: () => ({ title: '', author: '', genre: '', total_copies: '1' }),
+    defaults: () => ({ title: '', author: '' }),
     save: (v) =>
       createBook({
         title: v.title.trim(),
-        author: v.author.trim(),
-        genre: v.genre.trim(),
-        total_copies: Number(v.total_copies),
+        author: orNull(v.author),
       }),
     done: (v) => `Added “${v.title.trim()}”`,
   },
@@ -58,12 +52,16 @@ const forms: Record<AddTarget, FormConfig> = {
     submit: 'Add student',
     fields: [
       { key: 'name', label: 'Full name', type: 'text', required: true },
+      { key: 'notes', label: 'Notes', type: 'textarea', placeholder: 'Optional' },
       { key: 'class_ids', label: 'Classes', type: 'classes', required: true },
+      { key: 'book_ids', label: 'Books to lend', type: 'books' },
     ],
-    defaults: () => ({ name: '', class_ids: '' }),
+    defaults: () => ({ name: '', notes: '', class_ids: '', book_ids: '' }),
     save: (v) => createStudent({
       name: v.name.trim(),
+      notes: orNull(v.notes),
       class_ids: v.class_ids.split(',').filter(Boolean).map(Number),
+      book_ids: v.book_ids.split(',').filter(Boolean).map(Number),
     }),
     done: (v) => `Added ${v.name.trim()}`,
   },
@@ -91,8 +89,15 @@ const formError = ref<string | null>(null)
 const saving = ref(false)
 const formEl = ref<HTMLFormElement | null>(null)
 const classes = ref<ClassItem[]>([])
+const books = ref<BookItem[]>([])
 const classSearch = ref('')
+const bookSearch = ref('')
 const classesLoading = ref(false)
+const booksLoading = ref(false)
+const classPickerEl = ref<HTMLElement | null>(null)
+const bookPickerEl = ref<HTMLElement | null>(null)
+const classPickerOpen = ref(false)
+const bookPickerOpen = ref(false)
 
 const selectedClassIds = computed(() =>
   (values.class_ids || '').split(',').filter(Boolean).map(Number),
@@ -107,8 +112,74 @@ const filteredClasses = computed(() => {
     .filter((item) => !query || item.name.toLowerCase().includes(query))
     .slice(0, 8)
 })
+const selectedBookIds = computed(() =>
+  (values.book_ids || '').split(',').filter(Boolean).map(Number),
+)
+const selectedBooks = computed(() =>
+  books.value.filter((item) => selectedBookIds.value.includes(item.id)),
+)
+const filteredBooks = computed(() => {
+  const query = bookSearch.value.trim().toLowerCase()
+  return books.value
+    .filter((item) => item.onLoan === 0)
+    .filter((item) => !selectedBookIds.value.includes(item.id))
+    .filter((item) => !query || item.title.toLowerCase().includes(query))
+    .slice(0, 8)
+})
 
 onMounted(() => formEl.value?.querySelector<HTMLElement>('input, textarea')?.focus())
+onMounted(() => document.addEventListener('click', closeClassPickerOnOutsideClick))
+onBeforeUnmount(() => document.removeEventListener('click', closeClassPickerOnOutsideClick))
+
+if (props.target === 'students') {
+  classesLoading.value = true
+  fetchClasses()
+    .then((items) => { classes.value = items })
+    .catch((e) => { formError.value = e instanceof Error ? e.message : 'Could not load classes' })
+    .finally(() => { classesLoading.value = false })
+  booksLoading.value = true
+  fetchBooks()
+    .then((items) => { books.value = items })
+    .catch((e) => { formError.value = e instanceof Error ? e.message : 'Could not load books' })
+    .finally(() => { booksLoading.value = false })
+}
+
+function selectClass(id: number) {
+  values.class_ids = [...selectedClassIds.value, id].join(',')
+  classSearch.value = ''
+  classPickerOpen.value = false
+  errors.value.class_ids = ''
+}
+
+function removeClass(id: number) {
+  values.class_ids = selectedClassIds.value.filter((classId) => classId !== id).join(',')
+}
+
+function selectBook(id: number) {
+  values.book_ids = [...selectedBookIds.value, id].join(',')
+  bookSearch.value = ''
+  bookPickerOpen.value = false
+}
+
+function removeBook(id: number) {
+  values.book_ids = selectedBookIds.value.filter((bookId) => bookId !== id).join(',')
+}
+
+function closeClassPickerOnOutsideClick(event: MouseEvent) {
+  const target = event.target as Node
+  if (!classPickerEl.value?.contains(target)) classPickerOpen.value = false
+  if (!bookPickerEl.value?.contains(target)) bookPickerOpen.value = false
+}
+
+function closeClassPickerOnFocusOut(event: FocusEvent) {
+  const nextTarget = event.relatedTarget as Node | null
+  if (!classPickerEl.value?.contains(nextTarget)) classPickerOpen.value = false
+}
+
+function closeBookPickerOnFocusOut(event: FocusEvent) {
+  const nextTarget = event.relatedTarget as Node | null
+  if (!bookPickerEl.value?.contains(nextTarget)) bookPickerOpen.value = false
+}
 
 if (props.target === 'students') {
   classesLoading.value = true
@@ -175,7 +246,13 @@ async function submit() {
           :aria-invalid="!!errors[f.key]"
           :aria-describedby="errors[f.key] ? `add-${f.key}-error` : undefined"
         />
-        <div v-else-if="f.type === 'classes'" class="class-picker">
+        <div
+          v-else-if="f.type === 'classes'"
+          ref="classPickerEl"
+          class="class-picker"
+          :class="{ 'class-picker--open': classPickerOpen }"
+          @focusout="closeClassPickerOnFocusOut"
+        >
           <div class="class-picker__selected" aria-live="polite">
             <span v-for="item in selectedClasses" :key="item.id" class="class-chip">
               {{ item.name }}
@@ -189,13 +266,14 @@ async function submit() {
             type="text"
             role="combobox"
             aria-autocomplete="list"
-            :aria-expanded="filteredClasses.length > 0"
+            :aria-expanded="classPickerOpen && filteredClasses.length > 0"
             :aria-controls="`add-${f.key}-options`"
             :aria-invalid="!!errors[f.key]"
             :aria-describedby="errors[f.key] ? `add-${f.key}-error` : undefined"
             placeholder="Search classes by name"
+            @click="classPickerOpen = true"
           />
-          <div v-if="filteredClasses.length" :id="`add-${f.key}-options`" class="class-picker__options" role="listbox">
+          <div v-if="classPickerOpen && filteredClasses.length" :id="`add-${f.key}-options`" class="class-picker__options" role="listbox">
             <button
               v-for="item in filteredClasses"
               :key="item.id"
@@ -203,6 +281,41 @@ async function submit() {
               role="option"
               @click="selectClass(item.id)"
             >{{ item.name }}</button>
+          </div>
+        </div>
+        <div
+          v-else-if="f.type === 'books'"
+          ref="bookPickerEl"
+          class="class-picker"
+          :class="{ 'class-picker--open': bookPickerOpen }"
+          @focusout="closeBookPickerOnFocusOut"
+        >
+          <div class="class-picker__selected" aria-live="polite">
+            <span v-for="item in selectedBooks" :key="item.id" class="class-chip">
+              {{ item.title }}
+              <button type="button" :aria-label="`Remove ${item.title}`" @click="removeBook(item.id)">×</button>
+            </span>
+            <span v-if="!selectedBooks.length && !booksLoading" class="class-picker__empty">No books selected</span>
+          </div>
+          <input
+            :id="`add-${f.key}`"
+            v-model="bookSearch"
+            type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            :aria-expanded="bookPickerOpen && filteredBooks.length > 0"
+            :aria-controls="`add-${f.key}-options`"
+            placeholder="Search books by title"
+            @click="bookPickerOpen = true"
+          />
+          <div v-if="bookPickerOpen && filteredBooks.length" :id="`add-${f.key}-options`" class="class-picker__options" role="listbox">
+            <button
+              v-for="item in filteredBooks"
+              :key="item.id"
+              type="button"
+              role="option"
+              @click="selectBook(item.id)"
+            >{{ item.title }}</button>
           </div>
         </div>
         <input
@@ -351,6 +464,11 @@ async function submit() {
           background: $baby-blue;
         }
       }
+    }
+
+    &--open > input {
+      border-bottom-left-radius: 0;
+      border-bottom-right-radius: 0;
     }
   }
 
