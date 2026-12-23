@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import AppModal from './AppModal.vue'
 import type { AddTarget } from './AddMenu.vue'
 import { createBook, createClass, createStudent, ValidationError } from '../api/create'
@@ -93,6 +93,8 @@ const formEl = ref<HTMLFormElement | null>(null)
 const classes = ref<ClassItem[]>([])
 const classSearch = ref('')
 const classesLoading = ref(false)
+const classPickerEl = ref<HTMLElement | null>(null)
+const classPickerOpen = ref(false)
 
 const selectedClassIds = computed(() =>
   (values.class_ids || '').split(',').filter(Boolean).map(Number),
@@ -109,6 +111,8 @@ const filteredClasses = computed(() => {
 })
 
 onMounted(() => formEl.value?.querySelector<HTMLElement>('input, textarea')?.focus())
+onMounted(() => document.addEventListener('click', closeClassPickerOnOutsideClick))
+onBeforeUnmount(() => document.removeEventListener('click', closeClassPickerOnOutsideClick))
 
 if (props.target === 'students') {
   classesLoading.value = true
@@ -121,11 +125,16 @@ if (props.target === 'students') {
 function selectClass(id: number) {
   values.class_ids = [...selectedClassIds.value, id].join(',')
   classSearch.value = ''
+  classPickerOpen.value = false
   errors.value.class_ids = ''
 }
 
 function removeClass(id: number) {
   values.class_ids = selectedClassIds.value.filter((classId) => classId !== id).join(',')
+}
+
+function closeClassPickerOnOutsideClick(event: MouseEvent) {
+  if (!classPickerEl.value?.contains(event.target as Node)) classPickerOpen.value = false
 }
 
 async function submit() {
@@ -175,7 +184,12 @@ async function submit() {
           :aria-invalid="!!errors[f.key]"
           :aria-describedby="errors[f.key] ? `add-${f.key}-error` : undefined"
         />
-        <div v-else-if="f.type === 'classes'" class="class-picker">
+        <div
+          v-else-if="f.type === 'classes'"
+          ref="classPickerEl"
+          class="class-picker"
+          :class="{ 'class-picker--open': classPickerOpen }"
+        >
           <div class="class-picker__selected" aria-live="polite">
             <span v-for="item in selectedClasses" :key="item.id" class="class-chip">
               {{ item.name }}
@@ -189,13 +203,14 @@ async function submit() {
             type="text"
             role="combobox"
             aria-autocomplete="list"
-            :aria-expanded="filteredClasses.length > 0"
+            :aria-expanded="classPickerOpen && filteredClasses.length > 0"
             :aria-controls="`add-${f.key}-options`"
             :aria-invalid="!!errors[f.key]"
             :aria-describedby="errors[f.key] ? `add-${f.key}-error` : undefined"
             placeholder="Search classes by name"
+            @click="classPickerOpen = true"
           />
-          <div v-if="filteredClasses.length" :id="`add-${f.key}-options`" class="class-picker__options" role="listbox">
+          <div v-if="classPickerOpen && filteredClasses.length" :id="`add-${f.key}-options`" class="class-picker__options" role="listbox">
             <button
               v-for="item in filteredClasses"
               :key="item.id"
@@ -351,6 +366,11 @@ async function submit() {
           background: $baby-blue;
         }
       }
+    }
+
+    &--open > input {
+      border-bottom-left-radius: 0;
+      border-bottom-right-radius: 0;
     }
   }
 
