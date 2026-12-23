@@ -4,14 +4,13 @@ import { apiFetch } from './base'
 
 export interface NewBook {
   title: string
-  author: string
-  genre: string
-  total_copies: number
+  author: string | null
 }
 
 export interface NewStudent {
   name: string
   class_ids: number[]
+  book_ids: number[]
 }
 
 export interface NewClass {
