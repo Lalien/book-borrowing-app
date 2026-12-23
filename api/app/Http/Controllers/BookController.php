@@ -8,6 +8,24 @@ use Illuminate\Http\Request;
 
 class BookController extends Controller
 {
+    /** Every title, with how many copies are out right now. */
+    public function index(): JsonResponse
+    {
+        $books = Book::withCount(['loans as on_loan' => fn ($q) => $q->active()])
+            ->orderBy('title')
+            ->get()
+            ->map(fn (Book $b) => [
+                'id' => $b->id,
+                'title' => $b->title,
+                'author' => $b->author,
+                'genre' => $b->genre,
+                'copies' => $b->total_copies,
+                'onLoan' => $b->on_loan,
+            ]);
+
+        return response()->json($books);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([

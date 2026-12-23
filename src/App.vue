@@ -5,8 +5,14 @@ import StatTile from './components/StatTile.vue'
 import AddMenu, { type AddTarget } from './components/AddMenu.vue'
 import AddDialog from './components/AddDialog.vue'
 import { fetchDashboard, type ClassSummary, type DashboardData } from './api/dashboard'
-import { mockClasses, type ClassItem } from './mock/classes'
-import { studentsFor } from './mock/students'
+import {
+  fetchBooks,
+  fetchClasses,
+  fetchStudents,
+  type BookItem,
+  type ClassItem,
+  type Student,
+} from './api/lists'
 
 const data = ref<DashboardData | null>(null)
 const error = ref<string | null>(null)
@@ -33,6 +39,7 @@ function onSaved(message: string) {
   window.clearTimeout(toastTimer)
   toastTimer = window.setTimeout(() => (toast.value = null), 3000)
   load() // counts on the dashboard may have changed
+  if (phase.value === 'open' && openPanel.value) loadPanel(openPanel.value) // so may an open list
 }
 
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
@@ -40,6 +47,11 @@ const fmt = (n: number) => compact.format(n)
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 const time = (c: ClassSummary) =>
   new Date(c.startsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+const when = (iso: string | null) =>
+  iso
+    ? new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    : 'Not scheduled'
+const errorText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
 
 const greeting = computed(() => {
   const d = data.value
@@ -87,13 +99,23 @@ const highlights = computed(() => {
   ]
 })
 
-// ---- Classes drill-down -------------------------------------------------
-// closed: normal dashboard · fading: other tiles transparent · open: only Classes + list
+// ---- Classes / Books drill-down ------------------------------------------
+// closed: normal dashboard · fading: other tiles transparent · open: only the chosen tile + its list
+type Panel = 'classes' | 'books'
 type Phase = 'closed' | 'fading' | 'open'
+const openPanel = ref<Panel | null>(null)
 const phase = ref<Phase>('closed')
 const showList = ref(false)
 const busy = ref(false)
 const classesTile = ref<ComponentPublicInstance | null>(null)
+const booksTile = ref<ComponentPublicInstance | null>(null)
+
+// Live list data, fetched each time a tile opens.
+const classes = ref<ClassItem[]>([])
+const books = ref<BookItem[]>([])
+const listLoading = ref(false)
+const listError = ref<string | null>(null)
+let listToken = 0 // bumped on every load/close so a slow, stale response is ignored
 
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const FADE_MS = reduceMotion ? 0 : 250
@@ -101,8 +123,35 @@ const SLIDE_MS = reduceMotion ? 0 : 450
 const LIST_LEAVE_MS = reduceMotion ? 0 : 200
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const slideClassesTile = (change: () => void) =>
-  slideInto(classesTile.value?.$el as HTMLElement | undefined, change)
+const tileEl = (p: Panel) =>
+  ((p === 'classes' ? classesTile : booksTile).value?.$el as HTMLElement | undefined)
+
+/** Hidden while another tile is open. */
+const isHidden = (p?: Panel) => phase.value === 'open' && openPanel.value !== p
+/** Transparent while another tile is opening, open or closing. */
+const isFaded = (p?: Panel) => phase.value !== 'closed' && openPanel.value !== p
+
+/** Fetch a panel's list. Resolves true if it loaded and is still wanted. */
+async function loadPanel(p: Panel): Promise<boolean> {
+  const token = ++listToken
+  listLoading.value = true
+  listError.value = null
+  try {
+    if (p === 'classes') {
+      const rows = await fetchClasses()
+      if (token === listToken) classes.value = rows
+    } else {
+      const rows = await fetchBooks()
+      if (token === listToken) books.value = rows
+    }
+    return token === listToken
+  } catch (e) {
+    if (token === listToken) listError.value = errorText(e, `Could not load ${p}`)
+    return false
+  } finally {
+    if (token === listToken) listLoading.value = false
+  }
+}
 
 /** Apply a layout change and animate `el` from its old box to its new one. */
 async function slideInto(el: HTMLElement | undefined, change: () => void) {
@@ -124,25 +173,43 @@ async function slideInto(el: HTMLElement | undefined, change: () => void) {
   ).finished
 }
 
-async function toggleClasses() {
+async function togglePanel(p: Panel) {
   if (busy.value) return
-  busy.value = true
-  try {
-    if (phase.value === 'closed') {
+  if (phase.value === 'closed') {
+    busy.value = true
+    openPanel.value = p
+    const loaded = loadPanel(p) // fetch while the tiles animate
+    try {
       phase.value = 'fading'
       await wait(FADE_MS)
-      await slideClassesTile(() => (phase.value = 'open'))
-      showList.value = true
-    } else {
+      await slideInto(tileEl(p), () => (phase.value = 'open'))
+    } finally {
+      busy.value = false
+    }
+    if ((await loaded) && openPanel.value === p && (phase.value as Phase) === 'open') showList.value = true
+  } else if (openPanel.value === p) {
+    busy.value = true
+    listToken++ // drop any response still on its way
+    listLoading.value = false
+    listError.value = null
+    try {
       showList.value = false
       await wait(LIST_LEAVE_MS)
-      await slideClassesTile(() => (phase.value = 'fading'))
+      await slideInto(tileEl(p), () => (phase.value = 'fading'))
       phase.value = 'closed' // other tiles fade back in
       await wait(FADE_MS)
+      openPanel.value = null
+    } finally {
+      busy.value = false
     }
-  } finally {
-    busy.value = false
   }
+}
+
+function tileHint(p: Panel) {
+  if (openPanel.value !== p || phase.value === 'closed') return `Tap to see ${p}`
+  if (listLoading.value) return 'Loading…'
+  if (listError.value) return `${listError.value}. Tap to close`
+  return 'Tap to close'
 }
 
 // ---- Selecting a class --------------------------------------------------
@@ -151,10 +218,23 @@ type ClassPhase = 'list' | 'fading' | 'selected'
 const classPhase = ref<ClassPhase>('list')
 const selected = ref<ClassItem | null>(null)
 const showStudents = ref(false)
+const students = ref<Student[]>([])
+const studentsError = ref<string | null>(null)
+let studentsToken = 0
 const rowEls = new Map<number, HTMLElement>()
 
-const students = computed(() => (selected.value ? studentsFor(selected.value) : []))
 const isOther = (c: ClassItem) => selected.value !== null && c.id !== selected.value.id
+
+async function loadStudents(classId: number): Promise<void> {
+  const token = ++studentsToken
+  studentsError.value = null
+  try {
+    const rows = await fetchStudents(classId)
+    if (token === studentsToken) students.value = rows
+  } catch (e) {
+    if (token === studentsToken) studentsError.value = errorText(e, 'Could not load students')
+  }
+}
 
 async function toggleClass(c: ClassItem) {
   if (busy.value) return
@@ -162,11 +242,15 @@ async function toggleClass(c: ClassItem) {
   try {
     if (classPhase.value === 'list') {
       selected.value = c
+      students.value = []
+      const loaded = loadStudents(c.id) // fetch while the rows animate
       classPhase.value = 'fading'
       await wait(FADE_MS)
       await slideInto(rowEls.get(c.id), () => (classPhase.value = 'selected'))
+      await loaded
       showStudents.value = true
     } else if (selected.value?.id === c.id) {
+      studentsToken++
       showStudents.value = false
       await wait(LIST_LEAVE_MS)
       await slideInto(rowEls.get(c.id), () => (classPhase.value = 'fading'))
@@ -197,9 +281,9 @@ async function toggleClass(c: ClassItem) {
 
       <main class="grid">
         <StatTile
-          v-if="phase !== 'open'"
+          v-if="!isHidden()"
           class="grid__wide hero fadeable"
-          :class="{ 'is-faded': phase !== 'closed' }"
+          :class="{ 'is-faded': isFaded() }"
           color="yellow"
           :label="highlights[slide].label"
         >
@@ -235,43 +319,53 @@ async function toggleClass(c: ClassItem) {
         </StatTile>
 
         <StatTile
-          v-if="phase !== 'open'"
-          class="fadeable"
-          :class="{ 'is-faded': phase !== 'closed' }"
+          v-if="!isHidden('books')"
+          ref="booksTile"
+          class="clickable fadeable"
+          :class="{ grid__full: phase === 'open' && openPanel === 'books', 'is-faded': isFaded('books') }"
           color="green"
           label="Books"
           icon="book"
           :value="fmt(data.books.copies)"
+          :corner-icon="phase === 'open' && openPanel === 'books' ? 'close' : 'chevron'"
+          role="button"
+          tabindex="0"
+          :aria-expanded="phase === 'open' && openPanel === 'books'"
+          @click="togglePanel('books')"
+          @keydown.enter.prevent="togglePanel('books')"
+          @keydown.space.prevent="togglePanel('books')"
         >
           <p>{{ fmt(data.books.onLoan) }} on loan<br />{{ fmt(data.books.onShelves) }} on the shelves</p>
+          <p>{{ tileHint('books') }}</p>
         </StatTile>
 
         <StatTile
+          v-if="!isHidden('classes')"
           ref="classesTile"
           class="clickable fadeable"
           :class="{
-            grid__full: phase === 'open',
-            'is-faded': classPhase !== 'list',
+            grid__full: phase === 'open' && openPanel === 'classes',
+            'is-faded': isFaded('classes') || classPhase !== 'list',
             'is-gone': classPhase === 'selected',
           }"
           color="lime"
           label="Classes"
           icon="class"
-          :corner-icon="phase === 'open' ? 'close' : 'chevron'"
+          :corner-icon="phase === 'open' && openPanel === 'classes' ? 'close' : 'chevron'"
           role="button"
           tabindex="0"
-          :aria-expanded="phase === 'open'"
-          @click="toggleClasses"
-          @keydown.enter.prevent="toggleClasses"
-          @keydown.space.prevent="toggleClasses"
+          :aria-expanded="phase === 'open' && openPanel === 'classes'"
+          @click="togglePanel('classes')"
+          @keydown.enter.prevent="togglePanel('classes')"
+          @keydown.space.prevent="togglePanel('classes')"
         >
-          <p>{{ phase === 'open' ? 'Tap to close' : 'Tap to see classes' }}</p>
+          <p>{{ tileHint('classes') }}</p>
         </StatTile>
 
         <StatTile
-          v-if="phase !== 'open'"
+          v-if="!isHidden()"
           class="grid__full fadeable"
-          :class="{ 'is-faded': phase !== 'closed' }"
+          :class="{ 'is-faded': isFaded() }"
           color="pink"
           label="Overdue alert"
           icon="overdue"
@@ -286,10 +380,12 @@ async function toggleClass(c: ClassItem) {
         </StatTile>
       </main>
 
-      <!-- Mock data for now: see src/mock/classes.ts -->
-      <TransitionGroup tag="ul" name="row" class="class-list" aria-label="Upcoming classes">
+      <TransitionGroup tag="ul" name="row" class="class-list" aria-label="Classes">
+        <li v-if="showList && openPanel === 'classes' && classes.length === 0" key="empty" class="student-row">
+          No classes yet
+        </li>
         <li
-          v-for="(c, i) in showList ? mockClasses : []"
+          v-for="(c, i) in showList && openPanel === 'classes' ? classes : []"
           :key="c.id"
           :ref="(el) => (el ? rowEls.set(c.id, el as HTMLElement) : rowEls.delete(c.id))"
           class="class-row clickable fadeable"
@@ -308,9 +404,10 @@ async function toggleClass(c: ClassItem) {
           <AppIcon name="class" :size="28" />
           <div class="class-row__main">
             <strong>{{ c.name }}</strong>
-            <span>{{ c.teacher }}</span>
+            <span>{{ c.teacher ?? 'No teacher yet' }}</span>
           </div>
           <div class="class-row__meta">
+            <span>{{ when(c.startsAt) }}</span>
             <span>{{ plural(c.students, 'student') }}</span>
           </div>
           <AppIcon
@@ -320,13 +417,15 @@ async function toggleClass(c: ClassItem) {
         </li>
       </TransitionGroup>
 
-      <!-- Mock data for now: see src/mock/students.ts -->
       <TransitionGroup
         tag="ul"
         name="row"
         class="class-list"
         :aria-label="selected ? `Students in ${selected.name}` : undefined"
       >
+        <li v-if="showStudents && (studentsError || students.length === 0)" key="note" class="student-row">
+          {{ studentsError ?? 'No students enrolled yet' }}
+        </li>
         <li
           v-for="(s, i) in showStudents ? students : []"
           :key="s.id"
@@ -335,6 +434,28 @@ async function toggleClass(c: ClassItem) {
         >
           <AppIcon name="members" :size="22" />
           <span>{{ s.name }}</span>
+        </li>
+      </TransitionGroup>
+
+      <TransitionGroup tag="ul" name="row" class="class-list" aria-label="Books">
+        <li v-if="showList && openPanel === 'books' && books.length === 0" key="empty" class="student-row">
+          No books yet
+        </li>
+        <li
+          v-for="(b, i) in showList && openPanel === 'books' ? books : []"
+          :key="b.id"
+          class="class-row class-row--book"
+          :style="{ '--i': Math.min(i, 10) }"
+        >
+          <AppIcon name="book" :size="28" />
+          <div class="class-row__main">
+            <strong>{{ b.title }}</strong>
+            <span>{{ b.author }} · {{ b.genre }}</span>
+          </div>
+          <div class="class-row__meta">
+            <span>{{ b.copies - b.onLoan }} of {{ b.copies }} in</span>
+            <span>{{ b.onLoan }} on loan</span>
+          </div>
         </li>
       </TransitionGroup>
     </template>
@@ -498,6 +619,10 @@ async function toggleClass(c: ClassItem) {
   &__meta {
     text-align: right;
     white-space: nowrap;
+  }
+
+  &--book {
+    background: $green;
   }
 }
 
