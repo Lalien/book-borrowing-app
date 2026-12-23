@@ -42,6 +42,6 @@ async function post<T>(url: string, body: unknown): Promise<T> {
   return res.json()
 }
 
-export const createBook = (b: NewBook) => post(apiUrl('/api/books'), b)
-export const createStudent = (s: NewStudent) => post(apiUrl('/api/members'), s)
-export const createClass = (c: NewClass) => post(apiUrl('/api/classes'), c)
+export const createBook = (b: NewBook) => post(apiUrl('/books'), b)
+export const createStudent = (s: NewStudent) => post(apiUrl('/members'), s)
+export const createClass = (c: NewClass) => post(apiUrl('/classes'), c)

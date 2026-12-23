@@ -29,7 +29,7 @@ export interface DashboardData {
 }
 
 export async function fetchDashboard(): Promise<DashboardData> {
-  const res = await fetch(apiUrl('/api/dashboard'), { headers: { Accept: 'application/json' } })
+  const res = await fetch(apiUrl('/dashboard'), { headers: { Accept: 'application/json' } })
   if (!res.ok) throw new Error(`Dashboard request failed (${res.status})`)
   return res.json()
 }
