@@ -1,5 +1,5 @@
 // GET helpers for the drill-down lists (api/routes/api.php).
-import { apiUrl } from './base'
+import { apiFetch } from './base'
 
 /** GET /api/classes (SchoolClassController@index). */
 export interface ClassItem {
@@ -27,7 +27,7 @@ export interface BookItem {
 }
 
 async function getJson<T>(path: string, what: string): Promise<T> {
-  const res = await fetch(apiUrl(path), { headers: { Accept: 'application/json' } })
+  const res = await apiFetch(path)
   if (!res.ok) throw new Error(`Could not load ${what} (${res.status})`)
   return res.json()
 }

@@ -1,6 +1,6 @@
 // POST helpers for the add forms (api/routes/api.php).
 
-import { apiUrl } from './base'
+import { apiFetch } from './base'
 
 export interface NewBook {
   title: string
@@ -29,9 +29,9 @@ export class ValidationError extends Error {
 }
 
 async function post<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(url, {
+  const res = await apiFetch(url, {
     method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
   if (res.status === 422) {
@@ -42,6 +42,6 @@ async function post<T>(url: string, body: unknown): Promise<T> {
   return res.json()
 }
 
-export const createBook = (b: NewBook) => post(apiUrl('/api/books'), b)
-export const createStudent = (s: NewStudent) => post(apiUrl('/api/members'), s)
-export const createClass = (c: NewClass) => post(apiUrl('/api/classes'), c)
+export const createBook = (b: NewBook) => post('/api/books', b)
+export const createStudent = (s: NewStudent) => post('/api/members', s)
+export const createClass = (c: NewClass) => post('/api/classes', c)
