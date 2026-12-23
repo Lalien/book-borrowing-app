@@ -11,6 +11,7 @@ export interface NewBook {
 
 export interface NewStudent {
   name: string
+  class_ids: number[]
 }
 
 export interface NewClass {

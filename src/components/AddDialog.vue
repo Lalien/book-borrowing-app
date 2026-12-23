@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import AppModal from './AppModal.vue'
 import type { AddTarget } from './AddMenu.vue'
 import { createBook, createClass, createStudent, ValidationError } from '../api/create'
+import { fetchClasses, type ClassItem } from '../api/lists'
 
 const props = defineProps<{ target: AddTarget }>()
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
@@ -10,7 +11,7 @@ const emit = defineEmits<{ close: []; saved: [message: string] }>()
 interface Field {
   key: string
   label: string
-  type: 'text' | 'number' | 'datetime-local' | 'textarea'
+  type: 'text' | 'number' | 'datetime-local' | 'textarea' | 'classes'
   required?: boolean
   min?: number
   max?: number
@@ -57,9 +58,13 @@ const forms: Record<AddTarget, FormConfig> = {
     submit: 'Add student',
     fields: [
       { key: 'name', label: 'Full name', type: 'text', required: true },
+      { key: 'class_ids', label: 'Classes', type: 'classes', required: true },
     ],
-    defaults: () => ({ name: '' }),
-    save: (v) => createStudent({ name: v.name.trim() }),
+    defaults: () => ({ name: '', class_ids: '' }),
+    save: (v) => createStudent({
+      name: v.name.trim(),
+      class_ids: v.class_ids.split(',').filter(Boolean).map(Number),
+    }),
     done: (v) => `Added ${v.name.trim()}`,
   },
   classes: {
@@ -85,11 +90,50 @@ const errors = ref<Record<string, string>>({})
 const formError = ref<string | null>(null)
 const saving = ref(false)
 const formEl = ref<HTMLFormElement | null>(null)
+const classes = ref<ClassItem[]>([])
+const classSearch = ref('')
+const classesLoading = ref(false)
+
+const selectedClassIds = computed(() =>
+  (values.class_ids || '').split(',').filter(Boolean).map(Number),
+)
+const selectedClasses = computed(() =>
+  classes.value.filter((item) => selectedClassIds.value.includes(item.id)),
+)
+const filteredClasses = computed(() => {
+  const query = classSearch.value.trim().toLowerCase()
+  return classes.value
+    .filter((item) => !selectedClassIds.value.includes(item.id))
+    .filter((item) => !query || item.name.toLowerCase().includes(query))
+    .slice(0, 8)
+})
 
 onMounted(() => formEl.value?.querySelector<HTMLElement>('input, textarea')?.focus())
 
+if (props.target === 'students') {
+  classesLoading.value = true
+  fetchClasses()
+    .then((items) => { classes.value = items })
+    .catch((e) => { formError.value = e instanceof Error ? e.message : 'Could not load classes' })
+    .finally(() => { classesLoading.value = false })
+}
+
+function selectClass(id: number) {
+  values.class_ids = [...selectedClassIds.value, id].join(',')
+  classSearch.value = ''
+  errors.value.class_ids = ''
+}
+
+function removeClass(id: number) {
+  values.class_ids = selectedClassIds.value.filter((classId) => classId !== id).join(',')
+}
+
 async function submit() {
   if (saving.value) return
+  if (props.target === 'students' && selectedClassIds.value.length === 0) {
+    errors.value = { class_ids: 'Select at least one class' }
+    return
+  }
   saving.value = true
   errors.value = {}
   formError.value = null
@@ -131,6 +175,36 @@ async function submit() {
           :aria-invalid="!!errors[f.key]"
           :aria-describedby="errors[f.key] ? `add-${f.key}-error` : undefined"
         />
+        <div v-else-if="f.type === 'classes'" class="class-picker">
+          <div class="class-picker__selected" aria-live="polite">
+            <span v-for="item in selectedClasses" :key="item.id" class="class-chip">
+              {{ item.name }}
+              <button type="button" :aria-label="`Remove ${item.name}`" @click="removeClass(item.id)">×</button>
+            </span>
+            <span v-if="!selectedClasses.length && !classesLoading" class="class-picker__empty">No classes selected</span>
+          </div>
+          <input
+            :id="`add-${f.key}`"
+            v-model="classSearch"
+            type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            :aria-expanded="filteredClasses.length > 0"
+            :aria-controls="`add-${f.key}-options`"
+            :aria-invalid="!!errors[f.key]"
+            :aria-describedby="errors[f.key] ? `add-${f.key}-error` : undefined"
+            placeholder="Search classes by name"
+          />
+          <div v-if="filteredClasses.length" :id="`add-${f.key}-options`" class="class-picker__options" role="listbox">
+            <button
+              v-for="item in filteredClasses"
+              :key="item.id"
+              type="button"
+              role="option"
+              @click="selectClass(item.id)"
+            >{{ item.name }}</button>
+          </div>
+        </div>
         <input
           v-else
           :id="`add-${f.key}`"
@@ -232,6 +306,70 @@ async function submit() {
 
   textarea {
     resize: vertical;
+  }
+
+  .class-picker {
+    position: relative;
+
+    &__selected {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      margin-bottom: 0.4rem;
+    }
+
+    &__empty {
+      color: #666;
+      font-size: 0.85rem;
+    }
+
+    &__options {
+      position: absolute;
+      z-index: 2;
+      top: 100%;
+      right: 0;
+      left: 0;
+      display: grid;
+      overflow: hidden;
+      border: 2px solid $ink;
+      border-top: 0;
+      border-radius: 0 0 10px 10px;
+      background: #fff;
+
+      button {
+        padding: 0.6rem 0.75rem;
+        border: 0;
+        background: #fff;
+        color: $ink;
+        font: inherit;
+        text-align: left;
+
+        &:hover,
+        &:focus-visible {
+          background: $baby-blue;
+        }
+      }
+    }
+  }
+
+  .class-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.25rem 0.55rem;
+    border-radius: 999px;
+    background: $baby-blue;
+    font-size: 0.85rem;
+
+    button {
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: $ink;
+      cursor: pointer;
+      font-size: 1rem;
+      line-height: 1;
+    }
   }
 
   &__error {
