@@ -1,5 +1,7 @@
 // Shape of GET /api/dashboard (api/app/Http/Controllers/DashboardController.php).
 
+import { apiUrl } from './base'
+
 export interface ClassSummary {
   name: string
   teacher: string | null
@@ -27,7 +29,7 @@ export interface DashboardData {
 }
 
 export async function fetchDashboard(): Promise<DashboardData> {
-  const res = await fetch('/api/dashboard', { headers: { Accept: 'application/json' } })
+  const res = await fetch(apiUrl('/api/dashboard'), { headers: { Accept: 'application/json' } })
   if (!res.ok) throw new Error(`Dashboard request failed (${res.status})`)
   return res.json()
 }
