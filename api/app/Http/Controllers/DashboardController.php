@@ -22,16 +22,6 @@ class DashboardController extends Controller
             'today' => $this->today($today),
             'week' => $this->week($weekStart, $prevWeekStart),
             'books' => $this->books(),
-            'overdue' => [
-                'count' => Loan::overdue()->count(),
-                'byGenre' => Loan::overdue()
-                    ->join('books', 'books.id', '=', 'loans.book_id')
-                    ->select('books.genre', DB::raw('count(*) as count'))
-                    ->groupBy('books.genre')
-                    ->orderByDesc('count')
-                    ->limit(2)
-                    ->get(),
-            ],
         ]);
     }
 
@@ -67,13 +57,6 @@ class DashboardController extends Controller
             ->selectRaw('count(*) as enrolled, sum(attended) as attended')
             ->first();
 
-        $topGenre = Loan::where('borrowed_at', '>=', $weekStart)
-            ->join('books', 'books.id', '=', 'loans.book_id')
-            ->select('books.genre', DB::raw('count(*) as count'))
-            ->groupBy('books.genre')
-            ->orderByDesc('count')
-            ->value('genre');
-
         return [
             'booksBorrowed' => $borrowed,
             'changePct' => $prevBorrowed > 0 ? (int) round(($borrowed - $prevBorrowed) / $prevBorrowed * 100) : null,
@@ -81,20 +64,16 @@ class DashboardController extends Controller
             'attendancePct' => $attendance->enrolled > 0
                 ? (int) round($attendance->attended / $attendance->enrolled * 100)
                 : null,
-            'topGenre' => $topGenre,
         ];
     }
 
     private function books(): array
     {
-        $copies = (int) Book::sum('total_copies');
         $onLoan = Loan::active()->count();
 
         return [
             'titles' => Book::count(),
-            'copies' => $copies,
             'onLoan' => $onLoan,
-            'onShelves' => $copies - $onLoan,
         ];
     }
 

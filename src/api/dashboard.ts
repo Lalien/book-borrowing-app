@@ -22,10 +22,8 @@ export interface DashboardData {
     changePct: number | null
     classes: number
     attendancePct: number | null
-    topGenre: string | null
   }
-  books: { titles: number; copies: number; onLoan: number; onShelves: number }
-  overdue: { count: number; byGenre: { genre: string; count: number }[] }
+  books: { titles: number; onLoan: number }
 }
 
 export async function fetchDashboard(): Promise<DashboardData> {

@@ -1,26 +1,27 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, useId } from 'vue'
 
-defineProps<{ title: string }>()
+const props = defineProps<{ title: string; busy?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
 const dialog = ref<HTMLDialogElement | null>(null)
+const titleId = useId()
 
 // A native <dialog> opened with showModal() traps focus, makes the page behind it
 // inert and closes on Escape (which fires `close`).
 onMounted(() => dialog.value?.showModal())
 
 function onBackdrop(e: MouseEvent) {
-  if (e.target === dialog.value) dialog.value?.close()
+  if (!props.busy && e.target === dialog.value) dialog.value?.close()
 }
 </script>
 
 <template>
-  <dialog ref="dialog" class="modal" @close="emit('close')" @click="onBackdrop">
+  <dialog ref="dialog" class="modal" :aria-labelledby="titleId" @close="emit('close')" @cancel="busy && $event.preventDefault()" @click="onBackdrop">
     <div class="modal__panel">
       <header class="modal__header">
-        <h2>{{ title }}</h2>
-        <button type="button" class="modal__close" aria-label="Close" @click="dialog?.close()">
+        <h2 :id="titleId">{{ title }}</h2>
+        <button type="button" class="modal__close" aria-label="Close" :disabled="busy" @click="dialog?.close()">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
             <path d="M6 6l12 12M18 6 6 18" />

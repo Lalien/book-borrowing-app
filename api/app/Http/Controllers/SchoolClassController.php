@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\SchoolClass;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class SchoolClassController extends Controller
 {
@@ -25,6 +26,7 @@ class SchoolClassController extends Controller
             $upcoming->concat($unscheduled)->concat($past)->values()->map(fn (SchoolClass $c) => [
                 'id' => $c->id,
                 'name' => $c->name,
+                'description' => $c->description,
                 'teacher' => $c->teacher,
                 'startsAt' => $c->starts_at?->toIso8601String(),
                 'students' => $c->members_count,
@@ -36,8 +38,10 @@ class SchoolClassController extends Controller
     public function students(SchoolClass $schoolClass): JsonResponse
     {
         return response()->json(
-            $schoolClass->members()->orderBy('name')->get(['members.id', 'members.name'])
-                ->map(fn ($m) => ['id' => $m->id, 'name' => $m->name])
+            $schoolClass->members()->select(['members.id', 'members.name'])
+                ->withCount(['loans as on_loan' => fn ($query) => $query->active()])
+                ->orderBy('name')->get()
+                ->map(fn ($m) => ['id' => $m->id, 'name' => $m->name, 'onLoan' => $m->on_loan])
         );
     }
 
@@ -51,5 +55,28 @@ class SchoolClassController extends Controller
         ]);
 
         return response()->json(SchoolClass::create($data), 201);
+    }
+
+    public function update(Request $request, SchoolClass $schoolClass): JsonResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'description' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $schoolClass->update($data);
+
+        return response()->json($schoolClass);
+    }
+
+    public function destroy(Request $request, SchoolClass $schoolClass): JsonResponse
+    {
+        $request->validate([
+            'name' => ['required', 'string', Rule::in([$schoolClass->name])],
+        ]);
+
+        $schoolClass->delete();
+
+        return response()->json(null, 204);
     }
 }

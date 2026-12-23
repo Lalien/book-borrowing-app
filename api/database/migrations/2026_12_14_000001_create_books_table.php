@@ -11,9 +11,7 @@ return new class extends Migration
         Schema::create('books', function (Blueprint $table) {
             $table->id();
             $table->string('title');
-            $table->string('author');
-            $table->string('genre')->index();
-            $table->unsignedSmallInteger('total_copies')->default(1);
+            $table->string('author')->nullable();
             $table->timestamps();
         });
     }

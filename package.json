@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc -b && vite build && node scripts/link-api.mjs",
+    "build": "vue-tsc -b && vite build && cd api && php artisan migrate --force && cd .. && node scripts/link-api.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

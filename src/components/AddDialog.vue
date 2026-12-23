@@ -52,12 +52,14 @@ const forms: Record<AddTarget, FormConfig> = {
     submit: 'Add student',
     fields: [
       { key: 'name', label: 'Full name', type: 'text', required: true },
+      { key: 'notes', label: 'Notes', type: 'textarea', placeholder: 'Optional' },
       { key: 'class_ids', label: 'Classes', type: 'classes', required: true },
       { key: 'book_ids', label: 'Books to lend', type: 'books' },
     ],
-    defaults: () => ({ name: '', class_ids: '', book_ids: '' }),
+    defaults: () => ({ name: '', notes: '', class_ids: '', book_ids: '' }),
     save: (v) => createStudent({
       name: v.name.trim(),
+      notes: orNull(v.notes),
       class_ids: v.class_ids.split(',').filter(Boolean).map(Number),
       book_ids: v.book_ids.split(',').filter(Boolean).map(Number),
     }),
@@ -119,6 +121,7 @@ const selectedBooks = computed(() =>
 const filteredBooks = computed(() => {
   const query = bookSearch.value.trim().toLowerCase()
   return books.value
+    .filter((item) => item.onLoan === 0)
     .filter((item) => !selectedBookIds.value.includes(item.id))
     .filter((item) => !query || item.title.toLowerCase().includes(query))
     .slice(0, 8)

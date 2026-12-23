@@ -18,48 +18,48 @@ class LibrarySeeder extends Seeder
     private const LOAN_DAYS = 14;
 
     private const BOOKS = [
-        // [title, author, genre, copies]
-        ['The Hobbit', 'J.R.R. Tolkien', 'Fiction', 4],
-        ['Pride and Prejudice', 'Jane Austen', 'Fiction', 3],
-        ['To Kill a Mockingbird', 'Harper Lee', 'Fiction', 3],
-        ['1984', 'George Orwell', 'Fiction', 3],
-        ['The Great Gatsby', 'F. Scott Fitzgerald', 'Fiction', 2],
-        ['Jane Eyre', 'Charlotte Brontë', 'Fiction', 2],
-        ['Things Fall Apart', 'Chinua Achebe', 'Fiction', 2],
-        ['One Hundred Years of Solitude', 'Gabriel García Márquez', 'Fiction', 2],
-        ['The Remains of the Day', 'Kazuo Ishiguro', 'Fiction', 2],
-        ['Beloved', 'Toni Morrison', 'Fiction', 2],
-        ['A Brief History of Time', 'Stephen Hawking', 'Science', 3],
-        ['The Selfish Gene', 'Richard Dawkins', 'Science', 2],
-        ['Cosmos', 'Carl Sagan', 'Science', 3],
-        ['The Gene', 'Siddhartha Mukherjee', 'Science', 2],
-        ['Silent Spring', 'Rachel Carson', 'Science', 2],
-        ['The Origin of Species', 'Charles Darwin', 'Science', 1],
-        ['Sapiens', 'Yuval Noah Harari', 'History', 4],
-        ['Guns, Germs, and Steel', 'Jared Diamond', 'History', 2],
-        ['The Diary of a Young Girl', 'Anne Frank', 'History', 3],
-        ['SPQR', 'Mary Beard', 'History', 2],
-        ['Leaves of Grass', 'Walt Whitman', 'Poetry', 2],
-        ['The Collected Poems', 'Sylvia Plath', 'Poetry', 1],
-        ['Milk and Honey', 'Rupi Kaur', 'Poetry', 3],
-        ['Ariel', 'Sylvia Plath', 'Poetry', 1],
-        ['The Very Hungry Caterpillar', 'Eric Carle', 'Children', 5],
-        ['Where the Wild Things Are', 'Maurice Sendak', 'Children', 4],
-        ['Charlotte\'s Web', 'E.B. White', 'Children', 4],
-        ['Matilda', 'Roald Dahl', 'Children', 4],
-        ['The Gruffalo', 'Julia Donaldson', 'Children', 3],
-        ['Atomic Habits', 'James Clear', 'Self-help', 4],
-        ['Thinking, Fast and Slow', 'Daniel Kahneman', 'Self-help', 2],
-        ['Quiet', 'Susan Cain', 'Self-help', 2],
-        ['Educated', 'Tara Westover', 'Biography', 3],
-        ['Long Walk to Freedom', 'Nelson Mandela', 'Biography', 2],
-        ['Steve Jobs', 'Walter Isaacson', 'Biography', 2],
+        // [title, author]
+        ['The Hobbit', 'J.R.R. Tolkien'],
+        ['Pride and Prejudice', 'Jane Austen'],
+        ['To Kill a Mockingbird', 'Harper Lee'],
+        ['1984', 'George Orwell'],
+        ['The Great Gatsby', 'F. Scott Fitzgerald'],
+        ['Jane Eyre', 'Charlotte Brontë'],
+        ['Things Fall Apart', 'Chinua Achebe'],
+        ['One Hundred Years of Solitude', 'Gabriel García Márquez'],
+        ['The Remains of the Day', 'Kazuo Ishiguro'],
+        ['Beloved', 'Toni Morrison'],
+        ['A Brief History of Time', 'Stephen Hawking'],
+        ['The Selfish Gene', 'Richard Dawkins'],
+        ['Cosmos', 'Carl Sagan'],
+        ['The Gene', 'Siddhartha Mukherjee'],
+        ['Silent Spring', 'Rachel Carson'],
+        ['The Origin of Species', 'Charles Darwin'],
+        ['Sapiens', 'Yuval Noah Harari'],
+        ['Guns, Germs, and Steel', 'Jared Diamond'],
+        ['The Diary of a Young Girl', 'Anne Frank'],
+        ['SPQR', 'Mary Beard'],
+        ['Leaves of Grass', 'Walt Whitman'],
+        ['The Collected Poems', 'Sylvia Plath'],
+        ['Milk and Honey', 'Rupi Kaur'],
+        ['Ariel', 'Sylvia Plath'],
+        ['The Very Hungry Caterpillar', 'Eric Carle'],
+        ['Where the Wild Things Are', 'Maurice Sendak'],
+        ['Charlotte\'s Web', 'E.B. White'],
+        ['Matilda', 'Roald Dahl'],
+        ['The Gruffalo', 'Julia Donaldson'],
+        ['Atomic Habits', 'James Clear'],
+        ['Thinking, Fast and Slow', 'Daniel Kahneman'],
+        ['Quiet', 'Susan Cain'],
+        ['Educated', 'Tara Westover'],
+        ['Long Walk to Freedom', 'Nelson Mandela'],
+        ['Steve Jobs', 'Walter Isaacson'],
         // Recent arrivals (shown as "new titles" on the dashboard).
-        ['Tomorrow, and Tomorrow, and Tomorrow', 'Gabrielle Zevin', 'Fiction', 2],
-        ['Lessons in Chemistry', 'Bonnie Garmus', 'Fiction', 2],
-        ['The Song of Achilles', 'Madeline Miller', 'Fiction', 2],
-        ['Braiding Sweetgrass', 'Robin Wall Kimmerer', 'Science', 2],
-        ['The Sun and Her Flowers', 'Rupi Kaur', 'Poetry', 2],
+        ['Tomorrow, and Tomorrow, and Tomorrow', 'Gabrielle Zevin'],
+        ['Lessons in Chemistry', 'Bonnie Garmus'],
+        ['The Song of Achilles', 'Madeline Miller'],
+        ['Braiding Sweetgrass', 'Robin Wall Kimmerer'],
+        ['The Sun and Her Flowers', 'Rupi Kaur'],
     ];
 
     private const NEW_ARRIVALS = 5;
@@ -96,7 +96,7 @@ class LibrarySeeder extends Seeder
             $isNew = $i >= $count - self::NEW_ARRIVALS;
             $addedAt = $isNew ? now()->subDays(mt_rand(0, 5)) : now()->subMonths(mt_rand(3, 18));
 
-            $book = new Book(['title' => $b[0], 'author' => $b[1], 'genre' => $b[2], 'total_copies' => $b[3]]);
+            $book = new Book(['title' => $b[0], 'author' => $b[1]]);
             $book->created_at = $addedAt;
             $book->updated_at = $addedAt;
             $book->save();
@@ -126,8 +126,6 @@ class LibrarySeeder extends Seeder
     private function seedLoans($books, $members): void
     {
         $today = today();
-        $openLoans = []; // book_id => number of copies currently out
-
         // Oldest first so copy availability is tracked over time.
         $borrowDates = collect(range(1, 320))
             ->map(fn () => $this->randomBorrowDate())
@@ -136,17 +134,8 @@ class LibrarySeeder extends Seeder
 
         foreach ($borrowDates as $borrowedAt) {
             $book = $this->pickBook($books);
-            $out = $openLoans[$book->id] ?? 0;
-            if ($out >= $book->total_copies) {
-                continue; // no copy on the shelf
-            }
-
             $dueOn = $borrowedAt->copy()->addDays(self::LOAN_DAYS)->startOfDay();
             $returnedAt = $this->randomReturn($borrowedAt, $dueOn, $today);
-
-            if ($returnedAt === null) {
-                $openLoans[$book->id] = $out + 1;
-            }
 
             Loan::create([
                 'book_id' => $book->id,

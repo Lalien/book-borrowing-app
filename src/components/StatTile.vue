@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import AppIcon, { type IconName } from './AppIcon.vue'
 
-export type TileColor = 'yellow' | 'pink' | 'green' | 'lime'
+export type TileColor = 'yellow' | 'pink' | 'green' | 'lime' | 'blue'
 
 defineProps<{
   label: string
