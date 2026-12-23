@@ -28,13 +28,6 @@ interface FormConfig {
   done: (v: Record<string, string>) => string
 }
 
-const pad = (n: number) => String(n).padStart(2, '0')
-const localDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-const nextHour = () => {
-  const d = new Date()
-  d.setHours(d.getHours() + 1, 0, 0, 0)
-  return `${localDate(d)}T${pad(d.getHours())}:00`
-}
 const orNull = (s: string) => s.trim() || null
 
 const GENRES = ['Biography', 'Children', 'Fiction', 'History', 'Poetry', 'Science', 'Self-help']
@@ -74,29 +67,13 @@ const forms: Record<AddTarget, FormConfig> = {
     submit: 'Add class',
     fields: [
       { key: 'name', label: 'Class name', type: 'text', required: true },
-      { key: 'teacher', label: 'Teacher', type: 'text', required: true },
-      { key: 'starts_at', label: 'Starts at', type: 'datetime-local', required: true },
-      { key: 'duration_minutes', label: 'Length (minutes)', type: 'number', required: true, min: 5, max: 600, half: true },
-      { key: 'capacity', label: 'Capacity', type: 'number', required: true, min: 1, max: 500, half: true },
       { key: 'description', label: 'Description', type: 'textarea', placeholder: 'Optional' },
     ],
-    defaults: () => ({
-      name: '',
-      teacher: '',
-      starts_at: nextHour(),
-      duration_minutes: '60',
-      capacity: '15',
-      description: '',
-    }),
+    defaults: () => ({ name: '', description: '' }),
     save: (v) =>
       createClass({
         name: v.name.trim(),
-        teacher: v.teacher.trim(),
         description: orNull(v.description),
-        // datetime-local has no timezone: read it as local time and send it with one.
-        starts_at: new Date(v.starts_at).toISOString(),
-        duration_minutes: Number(v.duration_minutes),
-        capacity: Number(v.capacity),
       }),
     done: (v) => `Added ${v.name.trim()}`,
   },

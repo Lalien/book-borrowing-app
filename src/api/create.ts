@@ -13,11 +13,7 @@ export interface NewStudent {
 
 export interface NewClass {
   name: string
-  teacher: string
   description: string | null
-  starts_at: string // ISO 8601
-  duration_minutes: number
-  capacity: number
 }
 
 /** A 422 from Laravel: field name → messages. */

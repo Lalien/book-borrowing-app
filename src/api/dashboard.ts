@@ -2,7 +2,7 @@
 
 export interface ClassSummary {
   name: string
-  teacher: string
+  teacher: string | null
   startsAt: string // ISO 8601
 }
 
