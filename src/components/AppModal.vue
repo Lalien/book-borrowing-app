@@ -38,6 +38,7 @@ function onBackdrop(e: MouseEvent) {
 .modal {
   width: min(28rem, calc(100% - 2rem));
   max-height: calc(100% - 2rem);
+  overflow: visible;
   padding: 0;
   border: 2px solid $ink;
   border-radius: $radius;
@@ -54,6 +55,7 @@ function onBackdrop(e: MouseEvent) {
   }
 
   &__panel {
+    overflow: visible;
     padding: 1.25rem;
   }
 
